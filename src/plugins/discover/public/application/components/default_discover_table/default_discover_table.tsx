@@ -198,7 +198,12 @@ const DefaultDiscoverTableUI = ({
     rows?.[0]?._source?.[indexPattern.timeFieldName];
 
   useEffect(() => {
-    if (tableElement) {
+    if (!tableElement) return;
+
+    let disposed = false;
+
+    const layoutColumns = () => {
+      cancelAnimationFrame(tableLayoutRequestFrameRef.current);
       // Load the first batch of rows and adjust the columns to the contents
       tableElement.style.tableLayout = 'auto';
       // To prevent influencing the auto-sizing, unset the widths from a previous render
@@ -207,24 +212,47 @@ const DefaultDiscoverTableUI = ({
       });
 
       tableLayoutRequestFrameRef.current = requestAnimationFrame(() => {
-        if (tableElement) {
-          /* Get the widths for each header cell which is the column's width automatically adjusted to the content of
-           * the column. Apply the width as a style and change the layout to fixed. This is to
-           *   1) prevent columns from changing size when more rows are added, and
-           *   2) speed of rendering time of subsequently added rows.
-           *
-           * First cell is skipped because it has a fixed dimension set already.
-           */
-          tableElement.querySelectorAll('thead > tr > th:not(:first-child)').forEach((th) => {
-            (th as HTMLTableCellElement).style.width = th.getBoundingClientRect().width + 'px';
-          });
+        if (disposed) return;
+        /* Get the widths for each header cell which is the column's width automatically adjusted to the content of
+         * the column. Apply the width as a style and change the layout to fixed. This is to
+         *   1) prevent columns from changing size when more rows are added, and
+         *   2) speed of rendering time of subsequently added rows.
+         *
+         * First cell is skipped because it has a fixed dimension set already.
+         */
+        tableElement.querySelectorAll('thead > tr > th:not(:first-child)').forEach((th) => {
+          (th as HTMLTableCellElement).style.width = th.getBoundingClientRect().width + 'px';
+        });
 
-          tableElement.style.tableLayout = 'fixed';
-        }
+        tableElement.style.tableLayout = 'fixed';
+      });
+    };
+
+    layoutColumns();
+
+    /* The widths above are frozen after a single measurement. On the very first page load (e.g. right
+     * after login or when coming from a non-dashboard app) web fonts and stylesheets may not be applied
+     * yet, so the measured widths are too narrow and cell contents (e.g. the Time column) get clipped or
+     * overlap the neighbouring column. Re-measure once fonts / stylesheets have finished loading.
+     */
+    const fonts = (document as any).fonts;
+    if (fonts?.ready) {
+      fonts.ready.then(() => {
+        if (!disposed) layoutColumns();
       });
     }
+    const onWindowLoad = () => {
+      if (!disposed) layoutColumns();
+    };
+    if (document.readyState !== 'complete') {
+      window.addEventListener('load', onWindowLoad, { once: true });
+    }
 
-    return () => cancelAnimationFrame(tableLayoutRequestFrameRef.current);
+    return () => {
+      disposed = true;
+      window.removeEventListener('load', onWindowLoad);
+      cancelAnimationFrame(tableLayoutRequestFrameRef.current);
+    };
   }, [columns, tableElement, indexOfRenderedData, timeFromFirstRow]);
 
   return (
